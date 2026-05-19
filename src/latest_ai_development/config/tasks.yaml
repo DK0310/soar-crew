@@ -1,0 +1,118 @@
+triage_alert_processing:
+  layer: layer1
+  agent: triage_analyst
+  description: >
+    Receive raw Wazuh alerts, normalize the payload into the standard incident schema,
+    assign a deterministic risk level (HIGH, MEDIUM, or LOW), and map the event to
+    the relevant MITRE ATT&CK technique(s). Raw alert payload:
+    {raw_alert}
+  expected_output: >
+    Structured triage report including normalized alert data, deterministic risk_level,
+    mitre_techniques, and a short triage rationale.
+  tools:
+    - RuleEngine
+    - SecurityIncidentFormatterTool
+    - MITREAttackMappingTool
+  design_rationale: >
+    Risk scoring must be deterministic so identical input always yields identical output,
+    which improves auditability and consistency.
+
+threat_intel_enrichment:
+  layer: layer2
+  agent: threat_intel_analyst
+  description: >
+    Classify observed IPs as internal or external, enrich with VirusTotal and AbuseIPDB,
+    detect patterns such as brute force, C2, or scanning behavior, and retrieve similar
+    incidents from vector search. Use source and destination indicators from:
+    {raw_alert}
+  expected_output: >
+    Threat intelligence assessment including IP classification, enrichment findings,
+    detected behavior patterns, related incidents, and a synthesized analyst conclusion.
+  tools:
+    - ThreatIntelAPITool
+    - VectorStore
+    - WazuhClient
+  design_rationale: >
+    This stage needs LLM reasoning to synthesize multiple intelligence sources into a
+    coherent and actionable assessment.
+
+incident_response_planning:
+  layer: layer3
+  agent: incident_responder
+  description: >
+    Determine the recommended action (block, monitor, or log), generate a step-by-step
+    response playbook, assign owner and priority to each step, and set
+    requires_approval to true. Base planning on prior triage/threat/forensic outputs
+    generated from:
+    {raw_alert}
+  expected_output: >
+    Incident response playbook with recommended_action, ordered response_steps
+    (step, owner, priority), requires_approval=true, and mitigation mapping.
+  tools:
+    - OllamaLLM
+    - SecurityIncidentFormatterTool
+    - MITREAttackMappingTool
+  requires_approval: true
+  design_rationale: >
+    Response playbooks require flexible case-by-case reasoning and cannot be safely
+    hardcoded.
+
+forensic_investigation:
+  layer: layer2b
+  agent: forensic_investigator
+  description: >
+    Build a detailed log timeline, extract IoCs (IP, hash, domain), identify attack
+    vector and kill chain progression, and estimate blast radius for affected scope.
+    Use log source path:
+    {log_file_path}
+  expected_output: >
+    Forensic report containing timeline, extracted_iocs, suspected_attack_vector,
+    kill_chain_analysis, and blast_radius_estimate.
+  tools:
+    - FileReadTool
+    - WazuhClient
+    - MITREAttackMappingTool
+  run_condition: risk_level == "HIGH"
+  design_rationale: >
+    This is a conditional agent that should only run for HIGH-risk incidents to avoid
+    unnecessary token and compute usage on LOW/MEDIUM cases.
+
+false_positive_review:
+  layer: layer1b
+  agent: false_positive_reviewer
+  description: >
+    Compare indicators against whitelist IP/domain rules, evaluate alert frequency to
+    detect alert fatigue patterns, and decide whether to confirm or suppress the alert.
+    If suppressed, record a clear suppression reason. Alert payload:
+    {raw_alert}
+    Alert frequency count in current window:
+    {alert_frequency_count}
+  expected_output: >
+    False-positive decision object with decision (confirm or suppress), suppression_reason
+    when applicable, whitelist_match status, and alert_frequency analysis.
+  tools:
+    - RuleEngine
+    - VectorStore
+    - SecurityIncidentFormatterTool
+  design_rationale: >
+    False-positive filtering must stay fast and deterministic to avoid delaying the
+    pipeline.
+
+soc_leader_synthesis:
+  layer: layer4
+  agent: soc_leader
+  description: >
+    Collect outputs from all agents, evaluate cross-agent consistency, produce a clear
+    executive summary, and provide final recommended action for the analyst.
+    Ensure final recommendation is linked back to:
+    {raw_alert}
+  expected_output: >
+    Final SOC summary containing cross-agent consistency notes, executive_summary,
+    and final_recommended_action.
+  tools:
+    - OllamaLLM
+    - SharedState
+  external_api_access: false
+  design_rationale: >
+    The SOC leader is the user-facing decision point and must synthesize findings
+    clearly, coherently, and without repeating raw agent outputs.
